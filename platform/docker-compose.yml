@@ -1,0 +1,26 @@
+# Local infrastructure for running the services from the IDE.
+# First time: copy .env.example to .env and fill in the passwords. Then run: docker compose up -d
+name: paymatch
+
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing, see .env.example}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD:?is missing, see .env.example}
+      CONNECTOR_DB_PASSWORD: ${CONNECTOR_DB_PASSWORD:?is missing, see .env.example}
+      RECON_DB_PASSWORD: ${RECON_DB_PASSWORD:?is missing, see .env.example}
+    ports:
+      # 5433 because a Postgres installed on Windows often holds 5432 already.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h makes it check over the network, which only answers after init.sql has finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  pgdata:

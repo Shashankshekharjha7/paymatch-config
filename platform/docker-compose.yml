@@ -1,0 +1,105 @@
+# Local infrastructure for running the services from the IDE.
+# First time: copy .env.example to .env and fill in the passwords. Then run: docker compose up -d
+name: paymatch
+
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing, see .env.example}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD:?is missing, see .env.example}
+      CONNECTOR_DB_PASSWORD: ${CONNECTOR_DB_PASSWORD:?is missing, see .env.example}
+      RECON_DB_PASSWORD: ${RECON_DB_PASSWORD:?is missing, see .env.example}
+    ports:
+      # 5433 because a Postgres installed on Windows often holds 5432 already.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h makes it check over the network, which only answers after init.sql has finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:4.3.1
+    environment:
+      # One Kafka server does both jobs: broker (stores messages) and controller (manages Kafka itself).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # Three doors: INTERNAL for other containers, LAPTOP for the IDE, CONTROLLER for Kafka itself.
+      KAFKA_LISTENERS: INTERNAL://:9092,LAPTOP://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,LAPTOP://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,LAPTOP:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Kafka normally keeps 3 copies of its bookmarks. With one server, only 1 copy is possible.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # A misspelled topic name must give an error, not quietly create a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports:
+      - "127.0.0.1:29092:29092"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9092"]
+      interval: 5s
+      retries: 20
+
+  # Creates the topics, then stops. It is normal to see it as "Exited (0)".
+  kafka-init:
+    image: apache/kafka:4.3.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        create() {
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$1" --partitions "$$2"
+        }
+        create billing.invoice.events 3
+        create bank.transaction.received 6
+        create recon.match.events 3
+
+  # A web page for looking at Kafka: http://localhost:8086
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: paymatch-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      # 8086 because another project on this laptop already uses 8085.
+      - "127.0.0.1:8086:8080"
+
+  # The bank's side: the bank puts one message per credit on an MQ queue.
+  ibmmq:
+    image: icr.io/ibm-messaging/mq:9.4.5.1-r1
+    environment:
+      LICENSE: accept
+      MQ_QMGR_NAME: QM1
+    # MQ reads its passwords from files in /run/secrets, filled from .env.
+    secrets:
+      - mqAdminPassword
+      - mqAppPassword
+    ports:
+      - "127.0.0.1:1414:1414"   # for programs
+      - "127.0.0.1:9443:9443"   # web console
+    volumes:
+      - ./mq/20-config.mqsc:/etc/mqm/20-config.mqsc:ro
+    healthcheck:
+      test: ["CMD", "chkmqready"]
+      interval: 5s
+      retries: 30
+
+volumes:
+  pgdata:
+
+secrets:
+  mqAdminPassword:
+    environment: MQ_ADMIN_PASSWORD
+  mqAppPassword:
+    environment: MQ_APP_PASSWORD

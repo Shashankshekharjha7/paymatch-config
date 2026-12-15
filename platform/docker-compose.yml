@@ -62,5 +62,18 @@ services:
         create bank.transaction.received 6
         create recon.match.events 3
 
+  # A web page for looking at Kafka: http://localhost:8086
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: paymatch-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      # 8086 because another project on this laptop already uses 8085.
+      - "127.0.0.1:8086:8080"
+
 volumes:
   pgdata:

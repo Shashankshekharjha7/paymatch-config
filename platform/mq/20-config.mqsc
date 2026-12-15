@@ -1,0 +1,20 @@
+* PayMatch queues on queue manager QM1.
+* The container runs every .mqsc file in /etc/mqm at each start.
+* REPLACE makes that safe: an existing queue keeps its messages.
+
+* DEFPSIST(YES): a message survives an MQ restart unless the sender says otherwise.
+
+* Credits that failed 3 times are moved here, so they stop blocking the input queue.
+DEFINE QLOCAL('PAYMATCH.BANK.CREDIT.BOQ') REPLACE +
+       DEFPSIST(YES) +
+       DESCR('Bank credits that failed 3 times')
+
+* One message per credit from the bank. After 3 failed reads, move it to the queue above.
+DEFINE QLOCAL('PAYMATCH.BANK.CREDIT.IN') REPLACE +
+       DEFPSIST(YES) +
+       BOTHRESH(3) BOQNAME('PAYMATCH.BANK.CREDIT.BOQ') +
+       DESCR('Bank credit notifications')
+
+* Let the application user "app" use every PAYMATCH queue.
+SET AUTHREC PROFILE('PAYMATCH.**') OBJTYPE(QUEUE) PRINCIPAL('app') +
+       AUTHADD(PUT,GET,BROWSE,INQ)

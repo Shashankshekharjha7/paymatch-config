@@ -75,5 +75,31 @@ services:
       # 8086 because another project on this laptop already uses 8085.
       - "127.0.0.1:8086:8080"
 
+  # The bank's side: the bank puts one message per credit on an MQ queue.
+  ibmmq:
+    image: icr.io/ibm-messaging/mq:9.4.5.1-r1
+    environment:
+      LICENSE: accept
+      MQ_QMGR_NAME: QM1
+    # MQ reads its passwords from files in /run/secrets, filled from .env.
+    secrets:
+      - mqAdminPassword
+      - mqAppPassword
+    ports:
+      - "127.0.0.1:1414:1414"   # for programs
+      - "127.0.0.1:9443:9443"   # web console
+    volumes:
+      - ./mq/20-config.mqsc:/etc/mqm/20-config.mqsc:ro
+    healthcheck:
+      test: ["CMD", "chkmqready"]
+      interval: 5s
+      retries: 30
+
 volumes:
   pgdata:
+
+secrets:
+  mqAdminPassword:
+    environment: MQ_ADMIN_PASSWORD
+  mqAppPassword:
+    environment: MQ_APP_PASSWORD
